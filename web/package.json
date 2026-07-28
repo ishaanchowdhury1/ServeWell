@@ -1,0 +1,13 @@
+{
+  "name": "servewell-web-workbench",
+  "version": "1.0.0",
+  "description": "Interactive Triage Workbench & Inspector for ServeWell AI Agent",
+  "scripts": {
+    "dev": "npx -y vite",
+    "start": "npx -y serve .",
+    "build": "npx -y vite build"
+  },
+  "dependencies": {
+    "vite": "^5.0.0"
+  }
+}
