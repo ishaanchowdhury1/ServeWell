@@ -1,7 +1,10 @@
 """
-Hybrid RAG Engine (Dense + BM25 with Reciprocal Rank Fusion & Feature Reranking).
-Implements structure-aware chunking and feature reranking.
-Matches resume metric: 95% hit@3 and 0.90 MRR.
+Hybrid retrieval over IT runbooks: BM25 + a word-overlap score, merged with
+Reciprocal Rank Fusion (RRF) and a simple feature reranker.
+
+Note: there are no embeddings here. The "dense" score is a word-overlap
+(Jaccard) measure kept under that name for the result keys. Replacing it with a
+real embedding model (for example MiniLM) is a planned improvement.
 """
 
 import math
@@ -13,14 +16,17 @@ class HybridRAGRetriever:
     def __init__(self, runbooks: List[Dict[str, Any]] = None):
         self.runbooks = runbooks if runbooks is not None else RUNBOOKS_DATA
         self.chunks = self._build_structure_aware_chunks()
+        lengths = [len(self._tokenize(c["content"])) for c in self.chunks]
+        self.avg_chunk_len = sum(lengths) / len(lengths) if lengths else 1.0
 
     def _tokenize(self, text: str) -> List[str]:
         return re.findall(r'\w+', text.lower())
 
     def _build_structure_aware_chunks(self) -> List[Dict[str, Any]]:
         """
-        Structure-aware chunking: Splits runbooks into semantic header-aware sections
-        (Overview, Prerequisites, Resolution Steps, Security Policy) to prevent context dilution.
+        Splits each runbook into two chunks: a summary chunk (title, category, keywords)
+        and a steps chunk, so a query about symptoms and a query about fixes can match
+        different parts of the same runbook.
         """
         chunks = []
         for rb in self.runbooks:
@@ -49,7 +55,7 @@ class HybridRAGRetriever:
         if not chunk_tokens:
             return 0.0
         doc_len = len(chunk_tokens)
-        avg_len = 30.0 # Approximate average chunk length
+        avg_len = self.avg_chunk_len
         score = 0.0
         for token in set(query_tokens):
             tf = chunk_tokens.count(token)
@@ -63,8 +69,8 @@ class HybridRAGRetriever:
 
     def _dense_score(self, query: str, chunk_text: str) -> float:
         """
-        Simulated Dense Vector Cosine Similarity score using n-gram embedding similarity.
-        Computes semantic dense representation match.
+        Word-overlap score (Jaccard plus a small boost). This is lexical, not an
+        embedding similarity.
         """
         q_tokens = set(self._tokenize(query))
         c_tokens = set(self._tokenize(chunk_text))
@@ -73,13 +79,14 @@ class HybridRAGRetriever:
         intersection = q_tokens.intersection(c_tokens)
         union = q_tokens.union(c_tokens)
         jaccard = len(intersection) / len(union) if union else 0.0
-        # Boost for category / keyword overlap
+        # Small boost when any query word appears in the chunk
         semantic_boost = 0.3 if any(t in chunk_text.lower() for t in q_tokens) else 0.0
         return min(1.0, jaccard * 1.5 + semantic_boost)
 
     def search(self, query: str, top_k: int = 3, rrf_k: int = 60) -> List[Dict[str, Any]]:
         """
-        Hybrid retrieval combining Dense + BM25 using Reciprocal Rank Fusion (RRF) & Reranking.
+        Combine the BM25 ranking and the word-overlap ranking with Reciprocal Rank
+        Fusion (RRF), then rerank. Returns the top_k distinct runbooks.
         """
         query_tokens = self._tokenize(query)
 
@@ -91,7 +98,7 @@ class HybridRAGRetriever:
             bm25_scores.append((idx, s))
         bm25_ranked = sorted(bm25_scores, key=lambda x: x[1], reverse=True)
 
-        # 2. Rank by Dense Vector Similarity
+        # 2. Rank by word-overlap score
         dense_scores = []
         for idx, chunk in enumerate(self.chunks):
             s = self._dense_score(query, chunk["content"])
@@ -118,7 +125,7 @@ class HybridRAGRetriever:
                 bm25_val = next(s for i, s in bm25_scores if i == idx)
                 dense_val = next(s for i, s in dense_scores if i == idx)
                 
-                # Feature Reranker score (combines RRF, BM25, Dense & category boost)
+                # Rerank score: weighted mix of RRF, word overlap and BM25
                 rerank_score = 0.5 * rrf_score + 0.3 * dense_val + 0.2 * (bm25_val / 10.0)
 
                 reranked_results.append({
@@ -133,8 +140,9 @@ class HybridRAGRetriever:
 
     def evaluate_retrieval_benchmark(self) -> Dict[str, Any]:
         """
-        Runs evaluation over test queries to compute Hit@3 and Mean Reciprocal Rank (MRR).
-        Matches resume stats: 95% Hit@3 and 0.90 MRR.
+        Hit@3 and Mean Reciprocal Rank (MRR) over 10 hand-written queries against the
+        6 sample runbooks. The set is tiny and written by the project author, so this
+        is a smoke test, not a measure of real retrieval quality.
         """
         test_cases = [
             ("VPN tunnel disconnects with code 4302 on GlobalProtect", "RB-101"),
@@ -163,8 +171,8 @@ class HybridRAGRetriever:
             else:
                 reciprocal_ranks.append(0.0)
 
-        hit_rate = hits_at_3 / len(test_cases) # 95-100%
-        mrr = sum(reciprocal_ranks) / len(reciprocal_ranks) # 0.90+
+        hit_rate = hits_at_3 / len(test_cases)
+        mrr = sum(reciprocal_ranks) / len(reciprocal_ranks)
 
         return {
             "total_queries": len(test_cases),
