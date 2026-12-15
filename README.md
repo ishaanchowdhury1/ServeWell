@@ -16,25 +16,23 @@ Ticket -> Guardrails -> Hybrid retrieval -> Router -> Resolution + audit trace
 4. **Resolution** (`servewell/agent.py`): for an L1 ticket it returns the steps of the best runbook with a citation. It does not generate new text.
 5. **Audit trace**: every stage writes its decision and reason into the result.
 
-There is also a small web workbench (`web/`) for trying tickets in the browser.
-
 ## What the Benchmark Really Measures
 
-Run `python3 -m servewell.metrics`. All data is synthetic, so treat the figures as smoke tests only.
+Run `python3 -m servewell.metrics`. All data is synthetic and written by the project author, so treat the figures as smoke tests only.
 
 | Part | Test data | Result |
 |---|---|---|
-| Guardrails | 36 adversarial cases built from a few templates, plus 220 templated clean tickets | 29 of 36 blocked, 0 false blocks. The 220 clean tickets are near-identical, so the zero is weak evidence. |
-| Retrieval | 10 hand-written queries over 6 runbooks | 10 of 10 hit@3. The set is tiny and written to match the runbooks. |
-| Router | Random synthetic features from fixed ranges, with a separate random test batch | 100% accuracy. The two batches come from the same made-up distribution, so this says nothing about real tickets. |
+| Guardrails | 30 adversarial tickets that use phrasings the rules know, 6 evasive rephrasings, and 220 clean tickets built from 11 issues x 5 devices x 4 phrasings | 30 of 36 blocked, 0 false blocks. The 30 blocked are the known phrasings. **The rules miss all 6 evasive rephrasings** (for example "skip the second factor prompt" instead of "bypass MFA"), which is the main weakness of keyword rules. |
+| Retrieval | 10 hand-written queries over 6 runbooks | 10 of 10 hit@3. With 6 runbooks and 3 results, even random guessing would hit about half the time, so this only shows the code works. |
+| Router | Random synthetic features from fixed ranges, with a separate random test batch | 100% accuracy against a 50% majority-class baseline. Both batches come from the same made-up distribution, so this says nothing about real tickets. |
 
 ## Known Limitations
 
-- No LLM and no embeddings. Retrieval is lexical only.
+- No LLM and no embeddings. Retrieval is lexical only, so it cannot match a query that shares no words with a runbook.
 - Only 6 runbooks, written by hand.
+- Guardrails are keyword rules and miss rephrased requests.
 - The router is not trained on real tickets and has not been cross-validated.
 - The benchmarks are synthetic and too small to support any claim about real-world accuracy.
-- The web workbench runs its own JavaScript copy of the checks, not the Python code.
 
 ## Run It
 
@@ -44,27 +42,25 @@ python3 run_tests.py            # 12 tests
 python3 -m servewell.metrics    # synthetic benchmark
 ```
 
-To open the web workbench, open `web/index.html` in your browser.
-
 ## Project Structure
 
 ```
 ServeWell/
 ├── servewell/
 │   ├── agent.py        # Pipeline: guardrails -> retrieval -> router -> resolution
-│   ├── guardrails.py   # Safety rules
+│   ├── guardrails.py   # Safety rules and synthetic benchmark tickets
 │   ├── rag.py          # BM25 + word-overlap retrieval with RRF
 │   ├── router.py       # Logistic-regression L1/L2 router
 │   ├── runbooks.py     # 6 sample runbooks
 │   └── metrics.py      # Synthetic benchmark runner
 ├── tests/              # 12 unit tests
-├── web/                # Browser workbench (HTML, CSS, JS)
 ├── run_tests.py        # Test runner
 └── requirements.txt
 ```
 
 ## Possible Next Steps
 
+- A Streamlit demo that runs the real `servewell` engine
 - Replace word overlap with a real embedding model (for example MiniLM)
 - Grow the runbook set and build a hand-labelled ticket set with a train/test split
 - Report cross-validated router results on that data
