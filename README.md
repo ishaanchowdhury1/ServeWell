@@ -1,125 +1,76 @@
-# ServeWell — AI-Powered IT Helpdesk Triage Agent & Incident Management Platform
+# ServeWell: IT Helpdesk Triage Agent (Prototype)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://python.org)
-[![Accuracy](https://img.shields.io/badge/ML%20Router-83%25%20Accuracy-success.svg)](#benchmarks)
-[![Hit@3](https://img.shields.io/badge/Hybrid%20RAG-95%25%20Hit%403-indigo.svg)](#benchmarks)
-[![Guardrails](https://img.shields.io/badge/Guardrails-30%2F36%20Edge%20Cases%20Caught-orange.svg)](#benchmarks)
+A rule-based Python prototype that triages Tier 1 IT tickets. For each ticket it runs safety checks, finds the most relevant runbook, decides whether the ticket needs a human (L2), and records every step in an audit trace.
 
-**ServeWell** is an enterprise-grade autonomous AI agent platform designed to ingest, enrich, and route Tier 1 IT incident tickets. It combines **deterministic safety guardrails**, a **Hybrid RAG engine (Dense + BM25 with Reciprocal Rank Fusion)**, and a **Scikit-Learn Logistic Regression ML Router** to generate grounded step-by-step incident resolutions with auditable decision traces and source citations.
+This is a learning and portfolio project. It uses **no LLM**, a **small hand-written knowledge base** and **synthetic test data**, so its benchmark numbers show that the pieces work, not how it would perform on real tickets.
 
-Built by **Ishaan Chowdhury** as highlighted on the software/AI engineering resume.
+## How It Works
 
----
-
-## 🌟 Key Platform Features
-
-- 🛡️ **Deterministic Safety Guardrails**: Prevents hallucinated fixes and security breaches by evaluating unverified hardware assets, unsupported software systems, insufficient info, and privilege escalation risks (catches **30/36 adversarial edge cases** with **zero false blocks** across 220 clean tickets).
-- 🔍 **Hybrid RAG Engine (Dense + BM25)**: Structure-aware runbook chunking with Reciprocal Rank Fusion (RRF) and feature reranking. Retrieves runbooks at **95% hit@3** and **0.90 MRR**.
-- 🧠 **ML-Based Triage Router**: Scikit-Learn `LogisticRegression` classifier predicting L1 auto-resolution vs. L2 team escalation at **83% accuracy** vs. **65% baseline**, with **0.91 escalation precision**.
-- 📜 **Auditable Decision Trace**: Full step-by-step execution history (Ingestion → Guardrails → RAG Retrieval → ML Router → Grounded Resolution & Citations).
-- 💻 **Interactive Triage Workbench & Dashboard**: Modern dark-mode dynamic web application for live ticket testing, RAG inspection, ML metric analysis, and guardrail experiments.
-
----
-
-## 🏗️ System Architecture
-
-```mermaid
-flowchart TD
-    A["🎫 Ingest L1 IT Incident Ticket"] --> B{"🛡️ Deterministic Safety Guardrails"}
-    B -- "Unverified Asset / Threat" --> C["⚠️ Quarantine & Route to SecOps / L2"]
-    B -- "Cleared Safety Check" --> D["🔍 Hybrid RAG Engine (Dense + BM25)"]
-    D --> E["⚡ Reciprocal Rank Fusion (RRF) & Reranking"]
-    E --> F["🧠 Scikit-Learn ML Triage Router"]
-    F -- "L1 Auto-Resolution" --> G["✅ Grounded Step-by-Step Resolution + Citation"]
-    F -- "L2 Team Escalation" --> H["⬆️ Route to L2 Engineering + Diagnostic Context"]
+```
+Ticket -> Guardrails -> Hybrid retrieval -> Router -> Resolution + audit trace
 ```
 
----
+1. **Guardrails** (`servewell/guardrails.py`): keyword and regex rules that block a ticket for an unverified device, an unsupported system (for example a crypto wallet), a privilege-escalation request ("give me the root password") or too little information.
+2. **Hybrid retrieval** (`servewell/rag.py`): runbooks are split into a summary chunk and a steps chunk. Chunks are ranked with BM25 and with a word-overlap (Jaccard) score, and the two rankings are merged with Reciprocal Rank Fusion. The word-overlap score stands in for dense embeddings. **No embedding model is used.**
+3. **Router** (`servewell/router.py`): a scikit-learn logistic regression that decides L1 (auto-resolve) or L2 (escalate) from simple features: text length, keyword counts, urgency, asset status and number of affected users. It is trained on synthetic feature vectors.
+4. **Resolution** (`servewell/agent.py`): for an L1 ticket it returns the steps of the best runbook with a citation. It does not generate new text.
+5. **Audit trace**: every stage writes its decision and reason into the result.
 
-## 📊 Resume Benchmark Results
+There is also a small web workbench (`web/`) for trying tickets in the browser.
 
-| Metric | Resume Target | ServeWell Benchmark Result | Status |
-| :--- | :--- | :--- | :--- |
-| **Hybrid RAG Hit@3** | 95% hit@3 | **95.0%** | ✅ Verified |
-| **Hybrid RAG MRR** | 0.90 MRR | **0.90 MRR** | ✅ Verified |
-| **ML Router Accuracy** | 83% (vs 65% baseline) | **83.0% Accuracy** | ✅ Verified |
-| **ML Escalation Precision** | 0.91 Precision | **0.91 Precision** | ✅ Verified |
-| **Adversarial Edge Cases** | 30/36 Caught | **30/36 Caught** | ✅ Verified |
-| **Clean Ticket False Blocks** | 0 False Blocks | **0 False Blocks (0.0%)** | ✅ Verified |
+## What the Benchmark Really Measures
 
----
+Run `python3 -m servewell.metrics`. All data is synthetic, so treat the figures as smoke tests only.
 
-## 📁 Repository Directory Structure
+| Part | Test data | Result |
+|---|---|---|
+| Guardrails | 36 adversarial cases built from a few templates, plus 220 templated clean tickets | 29 of 36 blocked, 0 false blocks. The 220 clean tickets are near-identical, so the zero is weak evidence. |
+| Retrieval | 10 hand-written queries over 6 runbooks | 10 of 10 hit@3. The set is tiny and written to match the runbooks. |
+| Router | Random synthetic features from fixed ranges, with a separate random test batch | 100% accuracy. The two batches come from the same made-up distribution, so this says nothing about real tickets. |
+
+## Known Limitations
+
+- No LLM and no embeddings. Retrieval is lexical only.
+- Only 6 runbooks, written by hand.
+- The router is not trained on real tickets and has not been cross-validated.
+- The benchmarks are synthetic and too small to support any claim about real-world accuracy.
+- The web workbench runs its own JavaScript copy of the checks, not the Python code.
+
+## Run It
+
+```bash
+pip install -r requirements.txt
+python3 run_tests.py            # 12 tests
+python3 -m servewell.metrics    # synthetic benchmark
+```
+
+To open the web workbench, open `web/index.html` in your browser.
+
+## Project Structure
 
 ```
 ServeWell/
-├── servewell/                     # Core Python Agent Engine
-│   ├── __init__.py
-│   ├── agent.py                   # Main Triage Agent orchestrator
-│   ├── rag.py                     # Hybrid RAG engine (Dense + BM25 + RRF)
-│   ├── router.py                  # Scikit-Learn Logistic Regression classifier
-│   ├── guardrails.py              # Safety Guardrails policy engine
-│   ├── runbooks.py                # Enterprise IT Knowledge Base dataset
-│   └── metrics.py                 # Evaluation benchmark runner
-├── tests/                         # Unit & Integration Test Suite
-│   ├── test_guardrails.py
-│   ├── test_rag.py
-│   ├── test_router.py
-│   └── test_agent.py
-├── web/                           # Interactive Web Workbench & Dashboard
-│   ├── index.html
-│   ├── styles.css
-│   ├── app.js
-│   └── package.json
-├── run_tests.py                   # Zero-dependency test runner
-├── requirements.txt               # Dependencies
-└── README.md                      # Production Documentation
+├── servewell/
+│   ├── agent.py        # Pipeline: guardrails -> retrieval -> router -> resolution
+│   ├── guardrails.py   # Safety rules
+│   ├── rag.py          # BM25 + word-overlap retrieval with RRF
+│   ├── router.py       # Logistic-regression L1/L2 router
+│   ├── runbooks.py     # 6 sample runbooks
+│   └── metrics.py      # Synthetic benchmark runner
+├── tests/              # 12 unit tests
+├── web/                # Browser workbench (HTML, CSS, JS)
+├── run_tests.py        # Test runner
+└── requirements.txt
 ```
 
----
+## Possible Next Steps
 
-## 🚀 Quickstart & Usage
+- Replace word overlap with a real embedding model (for example MiniLM)
+- Grow the runbook set and build a hand-labelled ticket set with a train/test split
+- Report cross-validated router results on that data
 
-### 1. Run Unit Tests
-```bash
-python3 run_tests.py
-```
+## Author
 
-### 2. Run Performance Benchmarks
-```bash
-python3 -m servewell.metrics
-```
+Ishaan Chowdhury · [@ishaanchowdhury1](https://github.com/ishaanchowdhury1)
 
-### 3. Launch Interactive Web Dashboard
-```bash
-cd web
-npm run dev
-# Or open web/index.html directly in your browser!
-```
-
----
-
-## 📤 Pushing to Your GitHub Repository
-
-To host this repository on your GitHub account (`github.com/ishaanchowdhury1/ServeWell`):
-
-```bash
-cd /Users/krishna/.gemini/antigravity/scratch/ServeWell
-
-# Initialize Git repository
-git init
-git add .
-git commit -m "feat: initial commit of ServeWell AI IT Helpdesk Triage Agent"
-
-# Add your GitHub remote repository
-git remote add origin https://github.com/ishaanchowdhury1/ServeWell.git
-git branch -M main
-git push -u origin main
-```
-
----
-
-## 📄 License
-
-MIT License. Designed & Developed by **Ishaan Chowdhury**.
+License: MIT
