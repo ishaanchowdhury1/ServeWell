@@ -20,7 +20,7 @@ class ServeWellAgent:
         Executes end-to-end incident triage workflow:
         Step 1: Ticket Ingestion & Metadata Enrichment
         Step 2: Safety Guardrail Evaluation (Unverified asset, unsupported system, insufficient info, privilege risk)
-        Step 3: Hybrid RAG Retrieval (Dense + BM25 + RRF Reranking)
+        Step 3: Hybrid retrieval (BM25 + LSA vectors, merged with Reciprocal Rank Fusion)
         Step 4: ML Triage Router Classification (L1 vs L2)
         Step 5: Grounded Step-by-Step Resolution Generation with Source Citations & Audit Trace
         """
@@ -65,7 +65,7 @@ class ServeWellAgent:
             "details": "All deterministic safety guardrails cleared cleanly. Device verified."
         })
 
-        # Step 3: Hybrid RAG Retrieval (Dense + BM25 + RRF)
+        # Step 3: Hybrid retrieval (BM25 + LSA, merged with RRF)
         query = f"{title} {description}"
         retrieved_results = self.rag.search(query, top_k=2)
 
@@ -73,10 +73,10 @@ class ServeWellAgent:
             "step": "3. HYBRID_RAG_RETRIEVAL",
             "status": "COMPLETED",
             "top_runbook_id": retrieved_results[0]["runbook"]["id"] if retrieved_results else "None",
-            "details": f"Retrieved {len(retrieved_results)} runbooks using Dense+BM25 RRF Reranking. Top Match: {retrieved_results[0]['runbook']['title'] if retrieved_results else 'N/A'}"
+            "details": f"Retrieved {len(retrieved_results)} runbooks using BM25 + LSA with Reciprocal Rank Fusion. Top Match: {retrieved_results[0]['runbook']['title'] if retrieved_results else 'N/A'}"
         })
 
-        # Step 4: ML Triage Router
+        # Step 4: ML triage router (logistic regression)
         route_eval = self.router.route_ticket(ticket)
 
         decision_trace.append({
