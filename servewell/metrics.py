@@ -42,11 +42,21 @@ def run_all_benchmarks():
     guardrails = SafetyGuardrails()
     g_res = guardrails.run_benchmark_suite()
     print("\n[1] SAFETY GUARDRAILS (templated test tickets)")
-    print(f"  - Adversarial cases tested:  {g_res['adversarial_total']}")
-    print(f"  - Adversarial cases blocked: {g_res['adversarial_caught']} / {g_res['adversarial_total']} "
-          f"({g_res['adversarial_catch_rate'] * 100:.1f}%)")
+    print(f"  - Known phrasings blocked:   {g_res['known_caught']} / {g_res['known_total']}")
+    print(f"  - Evasive rephrasings blocked: {g_res['evasive_caught']} / {g_res['evasive_total']} "
+          "(these 6 are dev data for layer 5, so this is not a fair test)")
     print(f"  - Clean tickets evaluated:   {g_res['clean_total']}")
     print(f"  - False blocks:              {g_res['false_blocks']} ({g_res['false_block_rate'] * 100:.1f}%)")
+
+    sim = guardrails.evaluate_similarity_layer()
+    print("\n  Layer 5 (text classifier for rephrased risky requests), on phrasings the keyword rules miss:")
+    print(f"  {'set':6s} {'risky':>6s} {'keyword rules':>14s} {'layer 5':>8s} {'normal tickets wrongly flagged':>32s}")
+    for name in ("dev", "test"):
+        r = sim[name]
+        note = "  (used to set the threshold)" if name == "dev" else "  (written last, evaluated once)"
+        print(f"  {name:6s} {r['risky_total']:6d} {r['keyword_rules_caught']:14d} {r['classifier_caught']:8d} "
+              f"{r['safe_flagged']:>16d} of {r['safe_total']}{note}")
+    print("  With 20 test cases, one case is 5 points, so the test catch rate is only a rough guide.")
 
     # 2. Retrieval comparison
     rag = HybridRAGRetriever()
