@@ -66,13 +66,19 @@ def run_all_benchmarks():
 
     # 3. Router
     router = MLTriageRouter()
-    m_res = router.evaluate_model_performance()
-    print("\n[3] L1/L2 ROUTER (logistic regression, synthetic features)")
-    print(f"  - Accuracy:                  {m_res['accuracy'] * 100:.1f}% "
-          f"(majority-class baseline {m_res['baseline_accuracy'] * 100:.1f}%)")
-    print(f"  - Escalation precision:      {m_res['escalation_precision']:.2f}")
-    print("  - Both batches come from the same made-up distribution, so this only")
-    print("    shows the model trains; it says nothing about real tickets.")
+    m = router.evaluate_model_performance()
+    print(f"\n[3] L1/L2 ROUTER (synthetic tickets: {m['n_train']} train, {m['n_test']} test)")
+    print("  The test tickets use phrasings never seen in training. Labels carry 8% random")
+    print("  noise, so the best possible accuracy is about 92%.")
+    print(f"\n  {'model':10s} {'CV accuracy (5-fold)':>24s} {'test acc':>9s} {'precision':>10s} {'recall':>7s}")
+    for name in ("keywords", "text"):
+        cv, t = m["cv"][name], m["test"][name]
+        mark = "  <- selected by CV" if name == m["selected_model"] else ""
+        print(f"  {name:10s} {cv['mean'] * 100:15.1f}% +/- {cv['std'] * 100:.1f} {t['accuracy'] * 100:8.1f}% "
+              f"{t['escalation_precision']:10.2f} {t['escalation_recall']:7.2f}{mark}")
+    print(f"\n  Always guessing the more common class scores {m['baseline_accuracy'] * 100:.1f}% on the test set.")
+    print("  These tickets are made up by the project author, so this shows how well each model")
+    print("  learns the written labelling policy from text. It is not accuracy on real tickets.")
     print("=" * 72)
 
 
