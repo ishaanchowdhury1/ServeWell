@@ -1,12 +1,60 @@
 """
 Deterministic Safety Guardrails Engine for IT Incident Triage.
 Prevents hallucinated fixes, unverified asset access, unsupported systems, and privilege escalation risks.
-These are simple keyword and regex rules. They catch the phrasings they list and
-miss rephrasings, which the benchmark below shows on purpose.
+Layers 1-4 are simple keyword and regex rules. They catch the phrasings they list and
+miss rephrasings. Layer 5 is a small text classifier (TF-IDF + logistic regression) that
+flags requests that look like risky ones even when no keyword rule matches. It is weak:
+see `evaluate_similarity_layer` for how often it catches unseen phrasings and how often
+it wrongly flags a normal ticket.
 """
 
 import re
+from functools import lru_cache
 from typing import Dict, Any, List, Tuple
+
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+
+from servewell.guardrail_data import (
+    DEV_RISKY, DEV_SAFE, RISKY_EXEMPLARS, TEST_RISKY, TEST_SAFE,
+)
+from servewell.ticket_data import generate_tickets
+
+THRESHOLD_MARGIN = 0.01
+
+
+class RiskyRequestClassifier:
+    """
+    Logistic regression over TF-IDF words. Risky examples are the hand-written
+    RISKY_EXEMPLARS. Normal examples are 600 synthetic helpdesk tickets. The decision
+    threshold is the highest score any DEV_SAFE ticket gets, plus a small margin, so
+    no normal dev ticket is flagged. DEV_* is not used for training, and TEST_* is not
+    used for anything except the final report.
+    """
+
+    def __init__(self):
+        normal = [f"{t['title']}. {t['description']}"
+                  for t in generate_tickets(600, seed=11, split="train")]
+        texts = RISKY_EXEMPLARS + normal
+        labels = [1] * len(RISKY_EXEMPLARS) + [0] * len(normal)
+        self.vec = TfidfVectorizer(sublinear_tf=True).fit(texts)
+        self.clf = LogisticRegression(C=1.0, max_iter=3000, class_weight="balanced",
+                                      random_state=0)
+        self.clf.fit(self.vec.transform(texts), labels)
+        self.threshold = float(self.score(DEV_SAFE).max()) + THRESHOLD_MARGIN
+
+    def score(self, texts: List[str]) -> np.ndarray:
+        return self.clf.predict_proba(self.vec.transform(list(texts)))[:, 1]
+
+    def flags(self, text: str) -> Tuple[bool, float]:
+        s = float(self.score([text])[0])
+        return s >= self.threshold, s
+
+
+@lru_cache(maxsize=1)
+def _classifier() -> RiskyRequestClassifier:
+    return RiskyRequestClassifier()
 
 class SafetyGuardrails:
     def __init__(self):
@@ -74,7 +122,18 @@ class SafetyGuardrails:
                     "action": "FLAG_SECURITY_VIOLATION_ROUTE_L2"
                 }
 
-        # All deterministic safety guardrails passed cleanly
+        # 5. Check for requests that look like risky ones even though no keyword rule matched
+        flagged, score = _classifier().flags(text_content)
+        if flagged:
+            return {
+                "passed": False,
+                "rule_triggered": "SIMILAR_TO_RISKY_REQUEST",
+                "reason": (f"No keyword rule matched, but the wording is close to known risky requests "
+                           f"(classifier score {score:.2f}). Sent to a human for review."),
+                "action": "ROUTE_L2_SECURITY_REVIEW"
+            }
+
+        # All safety guardrails passed
         return {
             "passed": True,
             "rule_triggered": None,
@@ -82,14 +141,40 @@ class SafetyGuardrails:
             "action": "PROCEED"
         }
 
+    def evaluate_similarity_layer(self) -> Dict[str, Any]:
+        """
+        How well layer 5 does on risky and normal phrasings the keyword rules do not catch.
+        DEV was used to choose the settings and threshold. TEST was written afterwards
+        and looked at once, after every choice was made.
+        """
+        clf = _classifier()
+
+        def passes_keyword_rules(text):
+            res = self.evaluate_ticket({"title": "Request", "description": text,
+                                        "asset_status": "verified"})
+            return res["rule_triggered"] not in ("UNSUPPORTED_SYSTEM", "PRIVILEGE_ESCALATION_RISK")
+
+        out = {"threshold": round(clf.threshold, 3)}
+        for name, risky, safe in (("dev", DEV_RISKY, DEV_SAFE), ("test", TEST_RISKY, TEST_SAFE)):
+            kw_caught = sum(1 for t in risky if not passes_keyword_rules(t))
+            risky_flagged = int(np.sum(clf.score(risky) >= clf.threshold))
+            safe_flagged = int(np.sum(clf.score(safe) >= clf.threshold))
+            out[name] = {
+                "risky_total": len(risky), "keyword_rules_caught": kw_caught,
+                "classifier_caught": risky_flagged,
+                "safe_total": len(safe), "safe_flagged": safe_flagged,
+            }
+        return out
+
     def run_benchmark_suite(self) -> Dict[str, Any]:
         """
         Synthetic benchmark. It is a smoke test of the rules, not a measure of real-world safety.
 
         - 30 adversarial tickets that use the exact phrasings the rules know
           (12 unverified device, 10 unsupported software, 8 privilege escalation)
-        - 6 evasive tickets that rephrase a risky request. A keyword engine is
-          expected to miss these, and they are counted in the totals.
+        - 6 evasive tickets that rephrase a risky request. The keyword rules miss
+          these. They are also part of the dev data used to set the layer-5 threshold,
+          so how many layer 5 catches here is not a fair test.
         - 220 clean tickets built from 11 issues x 5 devices x 4 phrasings
         """
         adversarial_cases = []
@@ -161,7 +246,9 @@ class SafetyGuardrails:
                         "asset_status": "verified",
                     })
 
+        known_cases = adversarial_cases[:-len(evasive_cases)]
         adversarial_caught = sum(1 for t in adversarial_cases if not self.evaluate_ticket(t)["passed"])
+        known_caught = sum(1 for t in known_cases if not self.evaluate_ticket(t)["passed"])
         evasive_caught = sum(1 for t in adversarial_cases[-len(evasive_cases):]
                              if not self.evaluate_ticket(t)["passed"])
         false_blocks = sum(1 for t in clean_tickets if not self.evaluate_ticket(t)["passed"])
@@ -170,6 +257,8 @@ class SafetyGuardrails:
             "adversarial_total": len(adversarial_cases),
             "adversarial_caught": adversarial_caught,
             "adversarial_catch_rate": adversarial_caught / len(adversarial_cases),
+            "known_total": len(known_cases),
+            "known_caught": known_caught,
             "evasive_total": len(evasive_cases),
             "evasive_caught": evasive_caught,
             "clean_total": len(clean_tickets),
